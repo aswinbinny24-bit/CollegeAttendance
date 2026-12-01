@@ -39,7 +39,7 @@ jobs:
             done
           fi
 
-          # 3. Hook browser blob/data-URL CSV downloads in index.html
+          # 3. Hook browser blob/data-URL CSV downloads in index.html cleanly
           INDEX_HTML=$(find . -path "*/src/main/assets/index.html" | head -n 1)
           if [ -n "$INDEX_HTML" ]; then
             python3 -c '
@@ -47,15 +47,18 @@ jobs:
           s = open(p, encoding="utf-8").read()
           hook = """<script>
           (function(){
+            function cleanCsv(raw) {
+              return raw.replace(/^\\ufeff/, "").replace(/\\\\r\\\\n/g, "\\n").replace(/\\\\n/g, "\\n");
+            }
             const origClick = HTMLAnchorElement.prototype.click;
             HTMLAnchorElement.prototype.click = function(){
               if (this.download && this.href && window.AndroidBridge) {
                 if (this.href.startsWith("blob:")) {
-                  fetch(this.href).then(r=>r.text()).then(t=>window.AndroidBridge.saveCsv(this.download, t));
+                  fetch(this.href).then(r=>r.text()).then(t=>window.AndroidBridge.saveCsv(this.download, cleanCsv(t)));
                   return;
                 } else if (this.href.startsWith("data:")) {
-                  const raw = decodeURIComponent(this.href.split(",")[1] || "");
-                  window.AndroidBridge.saveCsv(this.download, raw);
+                  const raw = decodeURIComponent(this.href.split(",").slice(1).join(","));
+                  window.AndroidBridge.saveCsv(this.download, cleanCsv(raw));
                   return;
                 }
               }
@@ -90,5 +93,5 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: CollegeAttendance-APK-v2
+          name: CollegeAttendance-APK-v3
           path: "**/app/build/outputs/apk/debug/app-debug.apk"
