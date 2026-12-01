@@ -42,13 +42,21 @@ jobs:
           # 3. Hook browser blob/data-URL CSV downloads in index.html cleanly
           INDEX_HTML=$(find . -path "*/src/main/assets/index.html" | head -n 1)
           if [ -n "$INDEX_HTML" ]; then
-            python3 -c '
-          p = "'"$INDEX_HTML"'"
-          s = open(p, encoding="utf-8").read()
+            python3 - << 'EOF'
+          import glob
+          path = glob.glob("**/src/main/assets/index.html", recursive=True)[0]
+          s = open(path, encoding="utf-8").read()
           hook = """<script>
           (function(){
             function cleanCsv(raw) {
-              return raw.replace(/^\\ufeff/, "").replace(/\\\\r\\\\n/g, "\\n").replace(/\\\\n/g, "\\n");
+              let t = raw.replace(/^\ufeff/, "").replace(/^\\\\ufeff/, "").replace(/\\\\r\\\\n/g, "\\n").replace(/\\\\n/g, "\\n").replace(/â€"/g, "-");
+              let lines = t.split(/\\r?\\n/).map(l => l.trim()).filter(Boolean);
+              const hdrIdx = lines.findIndex(l => /^"?Date"?\\s*,/i.test(l));
+              if (hdrIdx > 0) {
+                const hdr = lines.splice(hdrIdx, 1)[0];
+                lines.unshift(hdr);
+              }
+              return lines.join("\\n");
             }
             const origClick = HTMLAnchorElement.prototype.click;
             HTMLAnchorElement.prototype.click = function(){
@@ -68,8 +76,8 @@ jobs:
           </script>"""
           if "HTMLAnchorElement.prototype.click" not in s:
               s = s.replace("</head>", hook + "\n</head>") if "</head>" in s else hook + "\n" + s
-              open(p, "w", encoding="utf-8").write(s)
-          '
+              open(path, "w", encoding="utf-8").write(s)
+          EOF
           fi
 
       - name: Set up JDK 17
@@ -93,5 +101,5 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: CollegeAttendance-APK-v3
+          name: CollegeAttendance-APK-v4
           path: "**/app/build/outputs/apk/debug/app-debug.apk"
