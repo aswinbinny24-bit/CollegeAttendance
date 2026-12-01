@@ -11,8 +11,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Unzip Project
-        run: unzip -o College_Attendance_Moto_G57_APK_Project.zip
+      - name: Unzip & Patch Project
+        run: |
+          unzip -o College_Attendance_Moto_G57_APK_Project.zip
+          cp -f MainActivity.java CollegeAttendanceAndroid/app/src/main/java/com/example/collegeattendance/MainActivity.java
+          ICON_FILE=$(ls *.png *.jpg *.jpeg 2>/dev/null | head -n 1)
+          if [ -n "$ICON_FILE" ]; then
+            sudo apt-get update && sudo apt-get install -y imagemagick
+            convert "$ICON_FILE" -resize 48x48! CollegeAttendanceAndroid/app/src/main/res/mipmap-mdpi/ic_launcher.png
+            convert "$ICON_FILE" -resize 72x72! CollegeAttendanceAndroid/app/src/main/res/mipmap-hdpi/ic_launcher.png
+            convert "$ICON_FILE" -resize 96x96! CollegeAttendanceAndroid/app/src/main/res/mipmap-xhdpi/ic_launcher.png
+            convert "$ICON_FILE" -resize 144x144! CollegeAttendanceAndroid/app/src/main/res/mipmap-xxhdpi/ic_launcher.png
+            convert "$ICON_FILE" -resize 192x192! CollegeAttendanceAndroid/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
+          fi
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
