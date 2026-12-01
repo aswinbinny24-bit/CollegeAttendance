@@ -14,15 +14,59 @@ jobs:
       - name: Unzip & Patch Project
         run: |
           unzip -o College_Attendance_Moto_G57_APK_Project.zip
-          cp -f MainActivity.java CollegeAttendanceAndroid/app/src/main/java/com/example/collegeattendance/MainActivity.java
+
+          # 1. Find the real MainActivity.java inside the unzipped project and match its exact package line
+          TARGET_MAIN=$(find . -path "*/src/main/java/*/MainActivity.java" | head -n 1)
+          echo "Found MainActivity at: $TARGET_MAIN"
+          if [ -n "$TARGET_MAIN" ]; then
+            PKG_LINE=$(grep -m 1 "^package " "$TARGET_MAIN")
+            echo "Keeping package: $PKG_LINE"
+            sed "1s|^package .*|$PKG_LINE|" MainActivity.java > "$TARGET_MAIN"
+          fi
+
+          # 2. Find your uploaded icon and overwrite ALL ic_launcher / adaptive foreground icons
           ICON_FILE=$(ls *.png *.jpg *.jpeg 2>/dev/null | head -n 1)
+          echo "Found icon file: $ICON_FILE"
           if [ -n "$ICON_FILE" ]; then
             sudo apt-get update && sudo apt-get install -y imagemagick
-            convert "$ICON_FILE" -resize 48x48! CollegeAttendanceAndroid/app/src/main/res/mipmap-mdpi/ic_launcher.png
-            convert "$ICON_FILE" -resize 72x72! CollegeAttendanceAndroid/app/src/main/res/mipmap-hdpi/ic_launcher.png
-            convert "$ICON_FILE" -resize 96x96! CollegeAttendanceAndroid/app/src/main/res/mipmap-xhdpi/ic_launcher.png
-            convert "$ICON_FILE" -resize 144x144! CollegeAttendanceAndroid/app/src/main/res/mipmap-xxhdpi/ic_launcher.png
-            convert "$ICON_FILE" -resize 192x192! CollegeAttendanceAndroid/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
+            for dir in $(find . -type d -path "*/src/main/res/mipmap-*"); do
+              echo "Updating icons in $dir"
+              for img in "$dir"/ic_launcher*.png; do
+                [ -f "$img" ] || continue
+                SIZE=$(identify -format "%wx%h" "$img")
+                convert "$ICON_FILE" -resize "${SIZE}!" "$img"
+              done
+            done
+          fi
+
+          # 3. Hook browser blob/data-URL CSV downloads in index.html
+          INDEX_HTML=$(find . -path "*/src/main/assets/index.html" | head -n 1)
+          if [ -n "$INDEX_HTML" ]; then
+            python3 -c '
+          p = "'"$INDEX_HTML"'"
+          s = open(p, encoding="utf-8").read()
+          hook = """<script>
+          (function(){
+            const origClick = HTMLAnchorElement.prototype.click;
+            HTMLAnchorElement.prototype.click = function(){
+              if (this.download && this.href && window.AndroidBridge) {
+                if (this.href.startsWith("blob:")) {
+                  fetch(this.href).then(r=>r.text()).then(t=>window.AndroidBridge.saveCsv(this.download, t));
+                  return;
+                } else if (this.href.startsWith("data:")) {
+                  const raw = decodeURIComponent(this.href.split(",")[1] || "");
+                  window.AndroidBridge.saveCsv(this.download, raw);
+                  return;
+                }
+              }
+              return origClick.apply(this, arguments);
+            };
+          })();
+          </script>"""
+          if "HTMLAnchorElement.prototype.click" not in s:
+              s = s.replace("</head>", hook + "\n</head>") if "</head>" in s else hook + "\n" + s
+              open(p, "w", encoding="utf-8").write(s)
+          '
           fi
 
       - name: Set up JDK 17
@@ -37,11 +81,14 @@ jobs:
           gradle-version: '8.11.1'
 
       - name: Build Debug APK
-        working-directory: CollegeAttendanceAndroid
-        run: gradle assembleDebug
+        run: |
+          GRADLE_DIR=$(dirname "$(find . -maxdepth 3 -name "build.gradle*" | head -n 1)")
+          echo "Building inside: $GRADLE_DIR"
+          cd "$GRADLE_DIR"
+          gradle assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: CollegeAttendance-APK
-          path: CollegeAttendanceAndroid/app/build/outputs/apk/debug/app-debug.apk
+          name: CollegeAttendance-APK-v2
+          path: "**/app/build/outputs/apk/debug/app-debug.apk"
