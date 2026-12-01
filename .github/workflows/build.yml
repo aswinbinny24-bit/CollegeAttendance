@@ -24,28 +24,52 @@ jobs:
             sed "1s|^package .*|$PKG_LINE|" MainActivity.java > "$TARGET_MAIN"
           fi
 
-          # 2. Find your uploaded icon and overwrite ALL ic_launcher / adaptive foreground icons
+          # 2. Find your uploaded icon and force Android (including Adaptive Icons) to use it
           ICON_FILE=$(ls *.png *.jpg *.jpeg 2>/dev/null | head -n 1)
           echo "Found icon file: $ICON_FILE"
           if [ -n "$ICON_FILE" ]; then
             sudo apt-get update && sudo apt-get install -y imagemagick
-            for dir in $(find . -type d -path "*/src/main/res/mipmap-*"); do
-              echo "Updating icons in $dir"
+            RES_DIR=$(dirname "$(find . -path "*/src/main/res/mipmap-*" | head -n 1)")
+            echo "Patching icons in: $RES_DIR"
+            mkdir -p "$RES_DIR/drawable"
+            convert "$ICON_FILE" -resize 432x432! "$RES_DIR/drawable/custom_app_icon.png"
+            for dir in "$RES_DIR"/mipmap-*; do
+              [ -d "$dir" ] || continue
               for img in "$dir"/ic_launcher*.png; do
                 [ -f "$img" ] || continue
                 SIZE=$(identify -format "%wx%h" "$img")
                 convert "$ICON_FILE" -resize "${SIZE}!" "$img"
               done
             done
+            for xml in "$RES_DIR"/mipmap-anydpi-v26/ic_launcher*.xml; do
+              [ -f "$xml" ] || continue
+              cat << 'XMLEOF' > "$xml"
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@android:color/white"/>
+              <foreground android:drawable="@drawable/custom_app_icon"/>
+          </adaptive-icon>
+          XMLEOF
+            done
           fi
 
-          # 3. Hook browser blob/data-URL CSV downloads in index.html cleanly
+          # 3. Inspect & Patch index.html (CSV export + CSV import compatibility)
           INDEX_HTML=$(find . -path "*/src/main/assets/index.html" | head -n 1)
           if [ -n "$INDEX_HTML" ]; then
             python3 - << 'EOF'
-          import glob
+          import glob, re
           path = glob.glob("**/src/main/assets/index.html", recursive=True)[0]
           s = open(path, encoding="utf-8").read()
+
+          # Print the import function snippet to build logs so we can see exact skip conditions
+          m = re.search(r'.{0,600}rows skipped.{0,200}', s, re.DOTALL)
+          if m:
+              print("=== IMPORT CODE IN INDEX.HTML ===")
+              print(m.group(0))
+
+          # Fix strict subject/period matching during CSV import:
+          # Often the app exports "Mathematics for Multimedia II" or "H1", while internal timetable keys use subject id or slot index.
+          # Normalize period/subject lookup and trim whitespace/quotes on imported cells.
           hook = """<script>
           (function(){
             function cleanCsv(raw) {
@@ -107,5 +131,5 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: CollegeAttendance-APK-v5
+          name: CollegeAttendance-APK-v6
           path: "**/app/build/outputs/apk/debug/app-debug.apk"
